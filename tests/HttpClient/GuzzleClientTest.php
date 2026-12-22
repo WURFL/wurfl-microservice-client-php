@@ -113,6 +113,44 @@ class GuzzleClientTest extends TestCase
         $this->assertStringStartsWith('GuzzleHttp/', $client->getDefaultUserAgent());
     }
 
+    public function testDefaultTimeoutsAreApplied()
+    {
+        $mock = new MockHandler([
+            new Response(200, [], 'body response'),
+        ]);
+        $client = $this->makeClient($mock);
+        $client->get('/endpoint', []);
+        $options = $mock->getLastOptions();
+        $this->assertSame(GuzzleClient::DEFAULT_CONNECT_TIMEOUT, $options['connect_timeout']);
+        $this->assertSame(GuzzleClient::DEFAULT_TRANSFER_TIMEOUT, $options['timeout']);
+    }
+
+    public function testSetHTTPTimeoutAppliesCustomValues()
+    {
+        $mock = new MockHandler([
+            new Response(200, [], 'body response'),
+        ]);
+        $client = $this->makeClient($mock);
+        $client->setHTTPTimeout(3, 7);
+        $client->post('/endpoint', [], []);
+        $options = $mock->getLastOptions();
+        $this->assertSame(3, $options['connect_timeout']);
+        $this->assertSame(7, $options['timeout']);
+    }
+
+    public function testSetHTTPTimeoutNonPositiveSelectsDefault()
+    {
+        $mock = new MockHandler([
+            new Response(200, [], 'body response'),
+        ]);
+        $client = $this->makeClient($mock);
+        $client->setHTTPTimeout(0, -5);
+        $client->get('/endpoint', []);
+        $options = $mock->getLastOptions();
+        $this->assertSame(GuzzleClient::DEFAULT_CONNECT_TIMEOUT, $options['connect_timeout']);
+        $this->assertSame(GuzzleClient::DEFAULT_TRANSFER_TIMEOUT, $options['timeout']);
+    }
+
     private function makeClient(MockHandler $mock): GuzzleClient
     {
         $handlerStack = HandlerStack::create($mock);
