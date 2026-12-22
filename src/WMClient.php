@@ -121,7 +121,7 @@ class WMClient
      */
     public function getApiVersion()
     {
-        return '2.0.3';
+        return '2.2.0';
     }
 
     /**
