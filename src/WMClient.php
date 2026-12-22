@@ -30,6 +30,7 @@ use ScientiaMobile\WMClient\HttpClient\HttpClientInterface;
 use ScientiaMobile\WMClient\Model\JsonDeviceData;
 use ScientiaMobile\WMClient\Model\JsonInfoData;
 use ScientiaMobile\WMClient\Model\JsonRequestData;
+use ScientiaMobile\WMClient\Model\JsonStatsData;
 use ScientiaMobile\WMClient\Model\MakeModelData;
 use ScientiaMobile\WMClient\Model\ModelMktNameData;
 
@@ -79,6 +80,28 @@ class WMClient
     private $clientCache;
 
     /**
+     * Whether caching is currently enabled. Needed because the default cache is a NullCache, not a
+     * null object: without this flag every lookup (always a server fetch) would be counted as a miss
+     * even when the user never enabled caching. Stats are counted only while this is true, so a
+     * cacheless client reports all zeros, like the Go/Java/.NET clients.
+     * @var bool
+     */
+    private $cacheEnabled = false;
+
+    // Cache hit/miss counters. PHP serves each request in its own process, with no client
+    // instance shared across threads, so plain integer counters are enough.
+    private $userAgentCacheHits = 0;
+    private $userAgentCacheMisses = 0;
+    private $deviceIdCacheHits = 0;
+    private $deviceIdCacheMisses = 0;
+
+    /**
+     * Unix time (seconds) of the last statistics reset.
+     * @var int
+     */
+    private $cacheLastResetTimestamp = 0;
+
+    /**
      * WMClient constructor.
      * @internal
      * @param HttpClientInterface $client
@@ -90,6 +113,7 @@ class WMClient
         $this->clientCache = new ClientCache(new FileCache(), WMAdapterCacheInterface::NEVER_EXPIRES);
         $this->deviceCache = new DeviceCache(new NullCache(), null);
         $this->userAgentCache = new UserAgentCache(new NullCache(), $this->importantHeaders, null);
+        $this->cacheLastResetTimestamp = time();
 
         $data = $this->getInfo();
         $this->staticCapabilities = $data->staticCaps();
@@ -142,6 +166,7 @@ class WMClient
         $this->clientCache = new ClientCache($cache, $ttl);
         $this->deviceCache = new DeviceCache($cache, $ttl);
         $this->userAgentCache = new UserAgentCache($cache, $this->importantHeaders, $ttl);
+        $this->cacheEnabled = true;
     }
 
     /**
@@ -153,6 +178,8 @@ class WMClient
         $this->userAgentCache->clear();
         $this->deviceCache->clear();
         $this->clientCache->clear();
+        // Clearing the caches invalidates the entries the stats describe: reset the counters too.
+        $this->resetCacheStats();
     }
 
     /**
@@ -233,6 +260,9 @@ class WMClient
 
         $deviceData = $this->userAgentCache->get($this->userAgentCache->makeKeyFromHeaders($headers));
         if ($deviceData) {
+            if ($this->cacheEnabled) {
+                $this->userAgentCacheHits++;
+            }
             return $deviceData;
         }
 
@@ -247,6 +277,10 @@ class WMClient
 
         // check if server WURFL.xml has been updated and, if so, clear caches
         $this->clearCacheIfNeeded($deviceData->ltime());
+        // the lookup reached the server: count a miss (only while caching is enabled)
+        if ($this->cacheEnabled) {
+            $this->userAgentCacheMisses++;
+        }
         $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
 
         return $deviceData;
@@ -265,6 +299,9 @@ class WMClient
 
         $deviceData = $this->userAgentCache->get($this->userAgentCache->makeKeyFromHeaders($headers));
         if ($deviceData) {
+            if ($this->cacheEnabled) {
+                $this->userAgentCacheHits++;
+            }
             return $deviceData;
         }
 
@@ -278,6 +315,10 @@ class WMClient
 
         // check if server WURFL.xml has been updated and, if so, clear caches
         $this->clearCacheIfNeeded($deviceData->ltime());
+        // the lookup reached the server: count a miss (only while caching is enabled)
+        if ($this->cacheEnabled) {
+            $this->userAgentCacheMisses++;
+        }
         $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
 
         return $deviceData;
@@ -294,6 +335,9 @@ class WMClient
 
         $deviceData = $this->deviceCache->get($deviceId);
         if ($deviceData) {
+            if ($this->cacheEnabled) {
+                $this->deviceIdCacheHits++;
+            }
             return $deviceData;
         }
 
@@ -307,6 +351,10 @@ class WMClient
 
         // check if server WURFL.xml has been updated and, if so, clear caches
         $this->clearCacheIfNeeded($deviceData->ltime());
+        // the lookup reached the server: count a miss (only while caching is enabled)
+        if ($this->cacheEnabled) {
+            $this->deviceIdCacheMisses++;
+        }
         $this->deviceCache->add($deviceId, $deviceData);
 
         return $deviceData;
@@ -452,6 +500,38 @@ class WMClient
                 }
                 $headers['User-Agent'] = $userAgent;
                 return $headers;
+    }
+
+    /**
+     * Returns a snapshot of the cache hit/miss statistics for the user-agent and device-id caches.
+     * A hit is counted when a lookup is served from the cache, a miss when it must be fetched from
+     * the server; both are counted only while caching is enabled (see enableCache()). The counters
+     * are reset by resetCacheStats() and whenever the caches are cleared (a server data reload or a
+     * call to clearCache()).
+     * @return JsonStatsData
+     */
+    public function getCacheStats()
+    {
+        return new JsonStatsData([
+            'user_agent_cache_hits' => $this->userAgentCacheHits,
+            'user_agent_cache_misses' => $this->userAgentCacheMisses,
+            'device_id_cache_hits' => $this->deviceIdCacheHits,
+            'device_id_cache_misses' => $this->deviceIdCacheMisses,
+            'last_reset_timestamp' => $this->cacheLastResetTimestamp,
+        ]);
+    }
+
+    /**
+     * Resets the cache hit/miss counters to zero and stamps the last reset time with the current time.
+     * It only resets the statistics; it does not clear the cached data.
+     */
+    public function resetCacheStats()
+    {
+        $this->userAgentCacheHits = 0;
+        $this->userAgentCacheMisses = 0;
+        $this->deviceIdCacheHits = 0;
+        $this->deviceIdCacheMisses = 0;
+        $this->cacheLastResetTimestamp = time();
     }
 
     /**

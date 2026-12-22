@@ -388,6 +388,48 @@ class WMClientTest extends TestCase
         $client->getAllDevicesForMake("NotExistingOs");
     }
 
+    public function testCacheStatsHitsAndMisses()
+    {
+        $client = $this->makeTestClientWithCache();
+        // Start from a known state: empty caches and a settled server ltime
+        $client->clearCache();
+        $warmUa = "Mozilla/5.0 (Nintendo Switch; WebApplet) AppleWebKit/601.6 (KHTML, like Gecko) NF/4.0.0.5.9 NintendoBrowser/5.1.0.13341";
+        $client->lookupUserAgent($warmUa);
+        $client->resetCacheStats();
+
+        $ua = "Mozilla/5.0 (Linux; Android 7.0; SAMSUNG SM-G950F Build/NRD90M) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.2 Chrome/51.0.2704.106 Mobile Safari/537.36";
+        // first user-agent lookup is a miss, the second (identical) is a cache hit
+        $client->lookupUserAgent($ua);
+        $client->lookupUserAgent($ua);
+        // same for a device-id lookup
+        $client->lookupDeviceID('nokia_generic_series40');
+        $client->lookupDeviceID('nokia_generic_series40');
+
+        $stats = $client->getCacheStats();
+        $this->assertSame(1, $stats->userAgentCacheHits());
+        $this->assertSame(1, $stats->userAgentCacheMisses());
+        $this->assertSame(1, $stats->deviceIdCacheHits());
+        $this->assertSame(1, $stats->deviceIdCacheMisses());
+        $this->assertGreaterThan(0, $stats->lastResetTimestamp());
+    }
+
+    public function testCacheStatsResetWhenCachesCleared()
+    {
+        $client = $this->makeTestClientWithCache();
+        $client->clearCache();
+        $ua = "Mozilla/5.0 (Linux; Android 7.0; SAMSUNG SM-G950F Build/NRD90M) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.2 Chrome/51.0.2704.106 Mobile Safari/537.36";
+        $client->lookupUserAgent($ua);
+        $this->assertGreaterThan(0, $client->getCacheStats()->userAgentCacheMisses());
+
+        // clearing the caches also resets the stats
+        $client->clearCache();
+        $stats = $client->getCacheStats();
+        $this->assertSame(0, $stats->userAgentCacheHits());
+        $this->assertSame(0, $stats->userAgentCacheMisses());
+        $this->assertSame(0, $stats->deviceIdCacheHits());
+        $this->assertSame(0, $stats->deviceIdCacheMisses());
+    }
+
     /**
      * @return WMClient
      */
