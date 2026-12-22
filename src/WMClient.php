@@ -27,6 +27,7 @@ use ScientiaMobile\WMClient\Cache\ClientCache;
 use ScientiaMobile\WMClient\Cache\DeviceCache;
 use ScientiaMobile\WMClient\Cache\UserAgentCache;
 use ScientiaMobile\WMClient\HttpClient\HttpClientInterface;
+use ScientiaMobile\WMClient\HttpClient\HttpTimeoutInterface;
 use ScientiaMobile\WMClient\Model\JsonDeviceData;
 use ScientiaMobile\WMClient\Model\JsonInfoData;
 use ScientiaMobile\WMClient\Model\JsonRequestData;
@@ -146,6 +147,20 @@ class WMClient
     public function getApiVersion()
     {
         return '2.2.0';
+    }
+
+    /**
+     * Set the HTTP connection and transfer timeouts, in seconds, used on every request.
+     * A value <= 0 selects the default (10s connection, 60s transfer).
+     * Forwarded to the underlying HTTP client when it supports timeouts.
+     * @param int $connection connection timeout in seconds
+     * @param int $transfer transfer timeout in seconds
+     */
+    public function setHTTPTimeout($connection, $transfer)
+    {
+        if ($this->client instanceof HttpTimeoutInterface) {
+            $this->client->setHTTPTimeout($connection, $transfer);
+        }
     }
 
     /**

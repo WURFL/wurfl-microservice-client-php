@@ -4,6 +4,7 @@
 - Added `getCacheStats()` / `resetCacheStats()` and the `JsonStatsData` model to read cache hit/miss statistics for the user-agent and device-id caches
 - Requests now send a versioned `php-wmclient-api-<version>` token in the User-Agent header (was `php-wmclient-api` with no version); the Guzzle default UA is kept as postfix
 - `getApiVersion()` now reports the package version (2.2.0)
+- Added `setHTTPTimeout($connection, $transfer)` (seconds; `<= 0` selects the default) and now applies default timeouts of 10s connect / 60s transfer; previously requests could block indefinitely. Behaviour change: a request to an unresponsive server now fails instead of hanging
 
 ## [2.1.0] - 2026-10-13
 - Supports Guzzle 7: `guzzlehttp/guzzle` constraint is now `^6.5.8 || ^7.0` (Composer 2.10+ blocks all Guzzle 6 releases due to security advisories)

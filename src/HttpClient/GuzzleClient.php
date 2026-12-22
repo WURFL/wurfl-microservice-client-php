@@ -23,8 +23,12 @@ use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Utils;
 use Psr\Http\Message\UriInterface;
 
-class GuzzleClient implements HttpClientInterface
+class GuzzleClient implements HttpClientInterface, HttpTimeoutInterface
 {
+    // Default HTTP timeouts, in seconds (10s connection, 60s transfer), matching the Go client defaults
+    const DEFAULT_CONNECT_TIMEOUT = 10;
+    const DEFAULT_TRANSFER_TIMEOUT = 60;
+
     /**
      * @var UriInterface
      */
@@ -34,6 +38,18 @@ class GuzzleClient implements HttpClientInterface
      * @var \GuzzleHttp\ClientInterface
      */
     private $client;
+
+    /**
+     * Connection timeout in seconds, injected into every request as Guzzle's connect_timeout
+     * @var int
+     */
+    private $connectTimeout = self::DEFAULT_CONNECT_TIMEOUT;
+
+    /**
+     * Transfer timeout in seconds, injected into every request as Guzzle's timeout (a true total-request cap)
+     * @var int
+     */
+    private $transferTimeout = self::DEFAULT_TRANSFER_TIMEOUT;
 
     /**
      * GuzzleHttpClient constructor.
@@ -79,6 +95,7 @@ class GuzzleClient implements HttpClientInterface
         if ($headers) {
             $options['headers'] = $headers;
         }
+        $this->applyTimeouts($options);
 
         try {
             $response = $this->client->get($uri, $options);
@@ -106,6 +123,7 @@ class GuzzleClient implements HttpClientInterface
         if ($json_body) {
             $options['json'] = $json_body;
         }
+        $this->applyTimeouts($options);
 
         try {
             $response = $this->client->post($uri, $options);
@@ -114,6 +132,28 @@ class GuzzleClient implements HttpClientInterface
         }
 
         return $response;
+    }
+
+    /**
+     * Set the connection and transfer timeouts, in seconds. A value <= 0 selects the default.
+     * @param int $connection connection timeout in seconds
+     * @param int $transfer transfer timeout in seconds
+     */
+    public function setHTTPTimeout($connection, $transfer)
+    {
+        $this->connectTimeout = ($connection > 0) ? (int) $connection : self::DEFAULT_CONNECT_TIMEOUT;
+        $this->transferTimeout = ($transfer > 0) ? (int) $transfer : self::DEFAULT_TRANSFER_TIMEOUT;
+    }
+
+    /**
+     * Inject the current connection/transfer timeouts into the per-request Guzzle options.
+     * Guzzle's "timeout" is a true total-request cap (connection + transfer), matching the Go client.
+     * @param array $options
+     */
+    private function applyTimeouts(array &$options)
+    {
+        $options['connect_timeout'] = $this->connectTimeout;
+        $options['timeout'] = $this->transferTimeout;
     }
 
     /**

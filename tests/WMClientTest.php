@@ -20,6 +20,7 @@ namespace ScientiaMobile\WMClient;
 
 use PHPUnit\Framework\TestCase;
 use ScientiaMobile\WMClient\HttpClient\HttpClientInterface;
+use ScientiaMobile\WMClient\HttpClient\HttpTimeoutInterface;
 use ScientiaMobile\WMClient\Model\JsonRequestData;
 use ScientiaMobile\WMClient\Model\JsonStatsData;
 
@@ -65,6 +66,30 @@ class WMClientTest extends TestCase
     {
         $httpClient = $this->mockHttpClient();
         $client = new WMClient($httpClient);
+        $this->assertIsString($client->getApiVersion());
+    }
+
+    public function testSetHTTPTimeoutForwardsToTimeoutAwareClient()
+    {
+        $httpClient = $this->createMockForIntersectionOfInterfaces([
+            HttpClientInterface::class,
+            HttpTimeoutInterface::class,
+        ]);
+        $httpClient->method('getDefaultUserAgent')->willReturn('WM-test');
+        $httpClient->method('get')->willReturn(ResponseMocker::wmValidServerInfoResponse());
+        $httpClient->expects($this->once())
+            ->method('setHTTPTimeout')
+            ->with(5, 15);
+        $client = new WMClient($httpClient);
+        $client->setHTTPTimeout(5, 15);
+    }
+
+    public function testSetHTTPTimeoutIgnoredWhenClientNotTimeoutAware()
+    {
+        // A plain HttpClientInterface has no timeout support; forwarding is skipped without error.
+        $httpClient = $this->mockHttpClient();
+        $client = new WMClient($httpClient);
+        $client->setHTTPTimeout(5, 15);
         $this->assertIsString($client->getApiVersion());
     }
 
