@@ -21,6 +21,7 @@ namespace ScientiaMobile\WMClient;
 use PHPUnit\Framework\TestCase;
 use ScientiaMobile\WMClient\HttpClient\HttpClientInterface;
 use ScientiaMobile\WMClient\Model\JsonRequestData;
+use ScientiaMobile\WMClient\Model\JsonStatsData;
 
 class WMClientTest extends TestCase
 {
@@ -65,6 +66,51 @@ class WMClientTest extends TestCase
         $httpClient = $this->mockHttpClient();
         $client = new WMClient($httpClient);
         $this->assertIsString($client->getApiVersion());
+    }
+
+    public function testGetCacheStatsInitiallyZero()
+    {
+        $httpClient = $this->mockHttpClient();
+        $client = new WMClient($httpClient);
+
+        $stats = $client->getCacheStats();
+        $this->assertInstanceOf(JsonStatsData::class, $stats);
+        $this->assertSame(0, $stats->userAgentCacheHits());
+        $this->assertSame(0, $stats->userAgentCacheMisses());
+        $this->assertSame(0, $stats->deviceIdCacheHits());
+        $this->assertSame(0, $stats->deviceIdCacheMisses());
+        $this->assertGreaterThan(0, $stats->lastResetTimestamp());
+    }
+
+    public function testCacheStatsNotCountedWhenCacheDisabled()
+    {
+        $httpClient = $this->mockHttpClient();
+        $httpClient->method('post')->willReturn(ResponseMocker::wmValidDeviceResponse());
+        $client = new WMClient($httpClient);
+
+        // Caching is disabled by default: neither hits nor misses are counted
+        $client->lookupDeviceID('samsung_sm_g950f_int_ver1');
+        $client->lookupDeviceID('samsung_sm_g950f_int_ver1');
+
+        $stats = $client->getCacheStats();
+        $this->assertSame(0, $stats->userAgentCacheHits());
+        $this->assertSame(0, $stats->userAgentCacheMisses());
+        $this->assertSame(0, $stats->deviceIdCacheHits());
+        $this->assertSame(0, $stats->deviceIdCacheMisses());
+    }
+
+    public function testResetCacheStats()
+    {
+        $httpClient = $this->mockHttpClient();
+        $client = new WMClient($httpClient);
+
+        $client->resetCacheStats();
+        $stats = $client->getCacheStats();
+        $this->assertSame(0, $stats->userAgentCacheHits());
+        $this->assertSame(0, $stats->userAgentCacheMisses());
+        $this->assertSame(0, $stats->deviceIdCacheHits());
+        $this->assertSame(0, $stats->deviceIdCacheMisses());
+        $this->assertGreaterThan(0, $stats->lastResetTimestamp());
     }
 
     /**
