@@ -494,12 +494,25 @@ class WMClient
      */
     private function makeHeaders(array $headers = [])
     {
-        $userAgent = 'php-wmclient-api ' . $this->client->getDefaultUserAgent();
+        // Leading client token, then Guzzle's default UA kept as postfix (backward compatible).
+        $userAgent = $this->getWmClientUserAgent() . ' ' . $this->client->getDefaultUserAgent();
                 if (isset($headers['User-Agent'])) {
                     $userAgent .= ' ' . $headers['User-Agent'];
                 }
                 $headers['User-Agent'] = $userAgent;
                 return $headers;
+    }
+
+    /**
+     * Builds the client identification token for the User-Agent header:
+     * <prefix> + "php-wmclient-api-" + version. Mirrors the Go client's getWmClientUserAgent;
+     * the prefix lets a wrapper client prepend its own token.
+     * @param string $prefix optional wrapper prefix
+     * @return string
+     */
+    private function getWmClientUserAgent($prefix = '')
+    {
+        return $prefix . 'php-wmclient-api-' . $this->getApiVersion();
     }
 
     /**
