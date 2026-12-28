@@ -50,6 +50,23 @@ class WMClientTest extends TestCase
         $this->assertSame(['brand_name'], $ref->getValue($client));
     }
 
+    public function testCapabilityChangeRescopesCacheNamespace()
+    {
+        $httpClient = $this->mockHttpClient();
+        $client = new WMClient($httpClient);
+
+        $scope = new \ReflectionProperty($client, 'cacheScope');
+        $before = $scope->getValue($client);
+
+        // Changing the requested capabilities must re-scope the cache namespace, so entries
+        // written under a different configuration are not reused.
+        $client->setRequestedStaticCapabilities(['brand_name']);
+        $after = $scope->getValue($client);
+
+        $this->assertNotSame($before, $after);
+        $this->assertNotEmpty($after);
+    }
+
     public function testLookupDeviceID()
     {
         $httpClient = $this->mockHttpClient();

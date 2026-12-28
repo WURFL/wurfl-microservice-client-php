@@ -430,6 +430,28 @@ class WMClientTest extends TestCase
         $this->assertSame(0, $stats->deviceIdCacheMisses());
     }
 
+    public function testSetterInvalidatesCache()
+    {
+        $client = $this->makeTestClientWithCache();
+        $client->clearCache();
+
+        // Warm the device cache: first lookup misses, the identical second hits.
+        $client->lookupDeviceID('nokia_generic_series40');
+        $client->lookupDeviceID('nokia_generic_series40');
+        $this->assertSame(1, $client->getCacheStats()->deviceIdCacheHits());
+
+        // Changing the requested capabilities must clear the cache (and reset the stats).
+        $client->setRequestedStaticCapabilities(['brand_name']);
+        $stats = $client->getCacheStats();
+        $this->assertSame(0, $stats->deviceIdCacheHits());
+        $this->assertSame(0, $stats->deviceIdCacheMisses());
+
+        // The next identical lookup is a miss again, proving the cached entry was invalidated.
+        $client->lookupDeviceID('nokia_generic_series40');
+        $this->assertSame(1, $client->getCacheStats()->deviceIdCacheMisses());
+        $this->assertSame(0, $client->getCacheStats()->deviceIdCacheHits());
+    }
+
     /**
      * @return WMClient
      */

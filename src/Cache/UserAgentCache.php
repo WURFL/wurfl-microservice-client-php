@@ -42,7 +42,8 @@ class UserAgentCache extends AbstractCache
     }
 
     /**
-     * Make a cache key based on important header values
+     * Make a cache key based on the important header values. The configuration scope is applied
+     * by the cache namespace (see WMClient), so it is not part of the key.
      * @param array $headers
      * @return string
      */
