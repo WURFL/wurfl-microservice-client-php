@@ -84,13 +84,25 @@ class GuzzleClient implements HttpClientInterface, HttpTimeoutInterface
     }
 
     /**
+     * Builds the request URI for an endpoint, preserving the base path configured on the client.
+     * PSR-7 withPath() replaces the whole path, so the base path (e.g. a reverse-proxy prefix)
+     * must be prepended explicitly; otherwise it is dropped.
+     * @param string $endpoint endpoint path, starting with '/'
+     * @return UriInterface
+     */
+    private function buildUri($endpoint)
+    {
+        return $this->uri->withPath(rtrim($this->uri->getPath(), '/') . $endpoint);
+    }
+
+    /**
      * @param string $endpoint
      * @param array $headers
      * @return \GuzzleHttp\Psr7\Response
      */
     public function get($endpoint, $headers)
     {
-        $uri = $this->uri->withPath($endpoint);
+        $uri = $this->buildUri($endpoint);
         $options = [];
         if ($headers) {
             $options['headers'] = $headers;
@@ -114,7 +126,7 @@ class GuzzleClient implements HttpClientInterface, HttpTimeoutInterface
      */
     public function post($endpoint, $headers, $json_body)
     {
-        $uri = $this->uri->withPath($endpoint);
+        $uri = $this->buildUri($endpoint);
         $options = [];
         if ($headers) {
             $options['headers'] = $headers;
