@@ -35,6 +35,7 @@ class UserAgentCacheTest extends TestCase
             'Accepted-Encoding' => 'gzip'
         ];
 
+        // The key is the plain important-header values; the configuration scope is in the namespace.
         $this->assertSame(\md5('Mozilla'), $cache->makeKeyFromHeaders($headers));
     }
 
