@@ -407,7 +407,12 @@ class WMClient
         if ($this->cacheEnabled) {
             $this->userAgentCacheMisses++;
         }
-        $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
+        // Do not cache an errored lookup: the server returns errors as HTTP 200 with an error
+        // message and an empty ltime, so with no TTL a cached error would be served indefinitely
+        // (Go caches only when there is no error).
+        if ($deviceData->error() === '') {
+            $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
+        }
 
         return $deviceData;
     }
@@ -445,7 +450,12 @@ class WMClient
         if ($this->cacheEnabled) {
             $this->userAgentCacheMisses++;
         }
-        $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
+        // Do not cache an errored lookup: the server returns errors as HTTP 200 with an error
+        // message and an empty ltime, so with no TTL a cached error would be served indefinitely
+        // (Go caches only when there is no error).
+        if ($deviceData->error() === '') {
+            $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
+        }
 
         return $deviceData;
     }
@@ -482,7 +492,10 @@ class WMClient
         if ($this->cacheEnabled) {
             $this->deviceIdCacheMisses++;
         }
-        $this->deviceCache->add($deviceId, $deviceData);
+        // Do not cache an errored lookup (see lookupUserAgent).
+        if ($deviceData->error() === '') {
+            $this->deviceCache->add($deviceId, $deviceData);
+        }
 
         return $deviceData;
     }

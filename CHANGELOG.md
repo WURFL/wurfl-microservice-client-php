@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+- Behaviour change: error responses are no longer cached. The server returns errors with HTTP 200 and an empty `ltime`, so with no TTL a transient error used to be cached and served indefinitely; an errored lookup is now re-fetched on the next call, matching the Go client
+- Fix: a base path passed to `create()` (for example a reverse-proxy path prefix) is now preserved in requests; previously PSR-7 `withPath()` replaced the whole path and dropped the prefix, so such deployments were unreachable
+
 ## [2.2.0] - 2026-12-22
 - Added `getCacheStats()` / `resetCacheStats()` and the `JsonStatsData` model to read cache hit/miss statistics for the user-agent and device-id caches
 - Requests now send a versioned `php-wmclient-api-<version>` token in the User-Agent header (was `php-wmclient-api` with no version); the Guzzle default UA is kept as postfix

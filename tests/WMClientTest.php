@@ -188,6 +188,28 @@ class WMClientTest extends TestCase
         $this->assertGreaterThan(0, $stats->lastResetTimestamp());
     }
 
+    public function testErrorResponseIsNotCached()
+    {
+        $httpClient = $this->mockHttpClient();
+        // Both lookups return a server error (HTTP 200, non-empty error, empty ltime).
+        $httpClient->expects($this->exactly(2))
+            ->method('post')
+            ->willReturn(ResponseMocker::wmInvalidDeviceResponse());
+
+        $client = new WMClient($httpClient);
+        $client->enableCache();
+        $client->clearCache();
+
+        $client->lookupDeviceID('nonexistent');
+        $client->lookupDeviceID('nonexistent');
+
+        // An errored lookup must not be cached, so the second call reaches the server again
+        // (post is called twice) and is counted as a miss, never a hit.
+        $stats = $client->getCacheStats();
+        $this->assertSame(0, $stats->deviceIdCacheHits());
+        $this->assertSame(2, $stats->deviceIdCacheMisses());
+    }
+
     /**
      * @return HttpClientInterface&\PHPUnit\Framework\MockObject\MockObject
      */
