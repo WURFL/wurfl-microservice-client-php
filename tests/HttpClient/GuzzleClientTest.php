@@ -113,6 +113,81 @@ class GuzzleClientTest extends TestCase
         $this->assertStringStartsWith('GuzzleHttp/', $client->getDefaultUserAgent());
     }
 
+    public function testDefaultTimeoutsAreApplied()
+    {
+        $mock = new MockHandler([
+            new Response(200, [], 'body response'),
+        ]);
+        $client = $this->makeClient($mock);
+        $client->get('/endpoint', []);
+        $options = $mock->getLastOptions();
+        $this->assertSame(GuzzleClient::DEFAULT_CONNECT_TIMEOUT, $options['connect_timeout']);
+        $this->assertSame(GuzzleClient::DEFAULT_TRANSFER_TIMEOUT, $options['timeout']);
+    }
+
+    public function testSetHTTPTimeoutAppliesCustomValues()
+    {
+        $mock = new MockHandler([
+            new Response(200, [], 'body response'),
+        ]);
+        $client = $this->makeClient($mock);
+        $client->setHTTPTimeout(3, 7);
+        $client->post('/endpoint', [], []);
+        $options = $mock->getLastOptions();
+        $this->assertSame(3, $options['connect_timeout']);
+        $this->assertSame(7, $options['timeout']);
+    }
+
+    public function testSetHTTPTimeoutNonPositiveSelectsDefault()
+    {
+        $mock = new MockHandler([
+            new Response(200, [], 'body response'),
+        ]);
+        $client = $this->makeClient($mock);
+        $client->setHTTPTimeout(0, -5);
+        $client->get('/endpoint', []);
+        $options = $mock->getLastOptions();
+        $this->assertSame(GuzzleClient::DEFAULT_CONNECT_TIMEOUT, $options['connect_timeout']);
+        $this->assertSame(GuzzleClient::DEFAULT_TRANSFER_TIMEOUT, $options['timeout']);
+    }
+
+    public function testBasePathIsPreservedInRequestUri()
+    {
+        $mock = new MockHandler([
+            new Response(200, [], 'body response'),
+            new Response(200, [], 'body response'),
+        ]);
+        $handlerStack = HandlerStack::create($mock);
+        $guzzle = new Client(['handler' => $handlerStack]);
+        // Base URI carries a path prefix, as when the server sits behind a reverse proxy.
+        $client = new GuzzleClient($guzzle, new Uri('http://test.local/wurfl'));
+
+        $client->get('/v2/alldevices/json', []);
+        $this->assertSame('/wurfl/v2/alldevices/json', $mock->getLastRequest()->getUri()->getPath());
+
+        $client->post('/v2/lookupuseragent/json', [], []);
+        $this->assertSame('/wurfl/v2/lookupuseragent/json', $mock->getLastRequest()->getUri()->getPath());
+    }
+
+    public function testTrailingSlashInBasePathIsNotDoubled()
+    {
+        $mock = new MockHandler([new Response(200, [], 'body response')]);
+        $handlerStack = HandlerStack::create($mock);
+        $guzzle = new Client(['handler' => $handlerStack]);
+        $client = new GuzzleClient($guzzle, new Uri('http://test.local/wurfl/'));
+
+        $client->get('/v2/alldevices/json', []);
+        $this->assertSame('/wurfl/v2/alldevices/json', $mock->getLastRequest()->getUri()->getPath());
+    }
+
+    public function testEndpointPathUnchangedWithoutBasePath()
+    {
+        $mock = new MockHandler([new Response(200, [], 'body response')]);
+        $client = $this->makeClient($mock); // base http://test.local, no path prefix
+        $client->get('/v2/alldevices/json', []);
+        $this->assertSame('/v2/alldevices/json', $mock->getLastRequest()->getUri()->getPath());
+    }
+
     private function makeClient(MockHandler $mock): GuzzleClient
     {
         $handlerStack = HandlerStack::create($mock);

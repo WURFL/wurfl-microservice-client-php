@@ -19,10 +19,33 @@
 namespace ScientiaMobile\WMClient\Cache;
 
 use PHPUnit\Framework\TestCase;
+use ScientiaMobile\WMClient\Cache\Adapters\FileCache;
 use ScientiaMobile\WMClient\Cache\Adapters\WMAdapterCacheInterface;
 
 class DeviceCacheTest extends TestCase
 {
+    public function testNamespaceScopeIsAppendedToBaseNamespace()
+    {
+        // Use a real adapter so we can read the namespace it was given.
+        $adapter = new FileCache(\sys_get_temp_dir());
+        $cache = new DeviceCache($adapter, null);
+
+        $cache->setNamespaceScope('abc123');
+
+        $cacheProp = new \ReflectionProperty(AbstractCache::class, 'cache');
+        $cacheProp->setAccessible(true);
+        $clonedAdapter = $cacheProp->getValue($cache);
+
+        $nsProp = new \ReflectionProperty(FileCache::class, 'namespace');
+        $nsProp->setAccessible(true);
+
+        $this->assertSame('wm_device_abc123', $nsProp->getValue($clonedAdapter));
+
+        // An empty scope leaves the base namespace untouched.
+        $cache->setNamespaceScope('');
+        $this->assertSame('wm_device', $nsProp->getValue($clonedAdapter));
+    }
+
     public function testShouldRetrieveItemFromCache()
     {
         $key = 'key';

@@ -20,6 +20,7 @@ namespace ScientiaMobile\WMClient;
 
 use PHPUnit\Framework\TestCase;
 use ScientiaMobile\WMClient\HttpClient\HttpClientInterface;
+use ScientiaMobile\WMClient\HttpClient\HttpTimeoutInterface;
 use ScientiaMobile\WMClient\Model\JsonRequestData;
 use ScientiaMobile\WMClient\Model\JsonStatsData;
 
@@ -49,6 +50,23 @@ class WMClientTest extends TestCase
         $this->assertSame(['brand_name'], $ref->getValue($client));
     }
 
+    public function testCapabilityChangeRescopesCacheNamespace()
+    {
+        $httpClient = $this->mockHttpClient();
+        $client = new WMClient($httpClient);
+
+        $scope = new \ReflectionProperty($client, 'cacheScope');
+        $before = $scope->getValue($client);
+
+        // Changing the requested capabilities must re-scope the cache namespace, so entries
+        // written under a different configuration are not reused.
+        $client->setRequestedStaticCapabilities(['brand_name']);
+        $after = $scope->getValue($client);
+
+        $this->assertNotSame($before, $after);
+        $this->assertNotEmpty($after);
+    }
+
     public function testLookupDeviceID()
     {
         $httpClient = $this->mockHttpClient();
@@ -65,6 +83,30 @@ class WMClientTest extends TestCase
     {
         $httpClient = $this->mockHttpClient();
         $client = new WMClient($httpClient);
+        $this->assertIsString($client->getApiVersion());
+    }
+
+    public function testSetHTTPTimeoutForwardsToTimeoutAwareClient()
+    {
+        $httpClient = $this->createMockForIntersectionOfInterfaces([
+            HttpClientInterface::class,
+            HttpTimeoutInterface::class,
+        ]);
+        $httpClient->method('getDefaultUserAgent')->willReturn('WM-test');
+        $httpClient->method('get')->willReturn(ResponseMocker::wmValidServerInfoResponse());
+        $httpClient->expects($this->once())
+            ->method('setHTTPTimeout')
+            ->with(5, 15);
+        $client = new WMClient($httpClient);
+        $client->setHTTPTimeout(5, 15);
+    }
+
+    public function testSetHTTPTimeoutIgnoredWhenClientNotTimeoutAware()
+    {
+        // A plain HttpClientInterface has no timeout support; forwarding is skipped without error.
+        $httpClient = $this->mockHttpClient();
+        $client = new WMClient($httpClient);
+        $client->setHTTPTimeout(5, 15);
         $this->assertIsString($client->getApiVersion());
     }
 
@@ -144,6 +186,28 @@ class WMClientTest extends TestCase
         $this->assertSame(0, $stats->deviceIdCacheHits());
         $this->assertSame(0, $stats->deviceIdCacheMisses());
         $this->assertGreaterThan(0, $stats->lastResetTimestamp());
+    }
+
+    public function testErrorResponseIsNotCached()
+    {
+        $httpClient = $this->mockHttpClient();
+        // Both lookups return a server error (HTTP 200, non-empty error, empty ltime).
+        $httpClient->expects($this->exactly(2))
+            ->method('post')
+            ->willReturn(ResponseMocker::wmInvalidDeviceResponse());
+
+        $client = new WMClient($httpClient);
+        $client->enableCache();
+        $client->clearCache();
+
+        $client->lookupDeviceID('nonexistent');
+        $client->lookupDeviceID('nonexistent');
+
+        // An errored lookup must not be cached, so the second call reaches the server again
+        // (post is called twice) and is counted as a miss, never a hit.
+        $stats = $client->getCacheStats();
+        $this->assertSame(0, $stats->deviceIdCacheHits());
+        $this->assertSame(2, $stats->deviceIdCacheMisses());
     }
 
     /**
