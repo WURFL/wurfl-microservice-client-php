@@ -318,13 +318,19 @@ class WMClient
     /**
      * Run after any change to the requested capabilities.
      *
-     * clearCache() runs first, while the client is still on the OLD configuration's namespace, so
-     * that configuration's now-obsolete entries are removed instead of orphaned. refreshCacheScope()
-     * then switches the caches to the new configuration's namespace, which starts empty, so the next
-     * lookups miss and refetch with the new capability selection.
+     * If the new capability selection resolves to the same scope as the current one, there is nothing
+     * to clear or re-namespace, so the method returns early: repeatedly setting the same capabilities
+     * (e.g. once per request) must not trigger a cache clear each time. Otherwise clearCache() runs
+     * first, while the client is still on the OLD configuration's namespace, so that configuration's
+     * now-obsolete entries are removed instead of orphaned. refreshCacheScope() then switches the
+     * caches to the new configuration's namespace, which starts empty, so the next lookups miss and
+     * refetch with the new capability selection.
      */
     private function onRequestedCapabilitiesChanged()
     {
+        if ($this->computeCacheScope() === $this->cacheScope) {
+            return;
+        }
         $this->clearCache();
         $this->refreshCacheScope();
     }
@@ -338,14 +344,25 @@ class WMClient
      */
     private function refreshCacheScope()
     {
+        $this->cacheScope = $this->computeCacheScope();
+        $this->userAgentCache->setNamespaceScope($this->cacheScope);
+        $this->deviceCache->setNamespaceScope($this->cacheScope);
+        $this->clientCache->setNamespaceScope($this->cacheScope);
+    }
+
+    /**
+     * Compute the cache scope hash from the base URL and the current requested capabilities. The
+     * capability lists are sorted first (on local copies, leaving the request-order lists untouched),
+     * so the scope depends on the set of capabilities, not the order they were requested in.
+     * @return string
+     */
+    private function computeCacheScope()
+    {
         $staticCaps = $this->requestedStaticCapabilities;
         $virtualCaps = $this->requestedVirtualCapabilities;
         sort($staticCaps);
         sort($virtualCaps);
-        $this->cacheScope = md5($this->baseUrl . '|' . implode(',', $staticCaps) . '|' . implode(',', $virtualCaps));
-        $this->userAgentCache->setNamespaceScope($this->cacheScope);
-        $this->deviceCache->setNamespaceScope($this->cacheScope);
-        $this->clientCache->setNamespaceScope($this->cacheScope);
+        return md5($this->baseUrl . '|' . implode(',', $staticCaps) . '|' . implode(',', $virtualCaps));
     }
 
     /**

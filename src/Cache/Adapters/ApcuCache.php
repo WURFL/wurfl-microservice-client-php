@@ -134,13 +134,12 @@ class ApcuCache implements WMAdapterCacheInterface
      */
     public function clear()
     {
-        $namespace = $this->namespace;
-        $it = new \APCUIterator();
+        // Scope the iterator to this namespace with an anchored regex so APCu filters at the C level,
+        // instead of materialising every entry in the shared heap into PHP just to skip non-matching
+        // keys. Keys are "<namespace><key>" (see getNamespacedKey), so an anchored prefix is exact.
+        $it = new \APCUIterator('/^' . preg_quote($this->namespace, '/') . '/');
         $removedItems = 0;
         foreach ($it as $key => $value) {
-            if (strpos($key, $namespace) !== 0) {
-                continue;
-            }
             \apcu_delete($key);
             $removedItems++;
         }
