@@ -45,6 +45,21 @@ abstract class AbstractCache implements WMCacheInterface
     }
 
     /**
+     * Scope this cache's namespace to a configuration. The scope is appended to the base namespace,
+     * so each configuration stores (and clears) its entries in its own namespace. An empty scope
+     * leaves the base namespace unchanged.
+     * @param string $scope
+     */
+    public function setNamespaceScope($scope)
+    {
+        $namespace = $this->getNamespace();
+        if ($scope !== '') {
+            $namespace .= '_' . $scope;
+        }
+        $this->cache->setNamespace($namespace);
+    }
+
+    /**
      * @inheritdoc
      */
     public function get($key)

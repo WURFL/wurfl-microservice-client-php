@@ -27,6 +27,7 @@ use ScientiaMobile\WMClient\Cache\ClientCache;
 use ScientiaMobile\WMClient\Cache\DeviceCache;
 use ScientiaMobile\WMClient\Cache\UserAgentCache;
 use ScientiaMobile\WMClient\HttpClient\HttpClientInterface;
+use ScientiaMobile\WMClient\HttpClient\HttpTimeoutInterface;
 use ScientiaMobile\WMClient\Model\JsonDeviceData;
 use ScientiaMobile\WMClient\Model\JsonInfoData;
 use ScientiaMobile\WMClient\Model\JsonRequestData;
@@ -34,6 +35,39 @@ use ScientiaMobile\WMClient\Model\JsonStatsData;
 use ScientiaMobile\WMClient\Model\MakeModelData;
 use ScientiaMobile\WMClient\Model\ModelMktNameData;
 
+/**
+ * WURFL Microservice client.
+ *
+ * Caching
+ * -------
+ * Caching is OFF by default (a NullCache is used): every lookup reaches the server. Call
+ * {@see enableCache()} to turn on a real cache (APCu if available, otherwise a file cache).
+ *
+ * A lookup result depends not only on its input (the headers, or the device id) but also on
+ * the client configuration that shaped it: the requested static/virtual capabilities and the
+ * server base URL. The default file cache is a shared, on-disk store, reused by every client
+ * instance and every PHP process on the machine. To stop differently configured clients from
+ * reading each other's results, each configuration gets its own cache namespace, derived from a
+ * "scope" hash of (base URL + requested static caps + requested virtual caps). The cache keys
+ * themselves are the plain input (the header values, or the device id), exactly as in the Go
+ * client; the configuration is carried entirely by the namespace. The namespace covers all three
+ * caches, including the one holding the reload marker (ltime), so each configuration tracks
+ * reloads independently.
+ *
+ * The cache is wiped in three cases, and because the namespace is per configuration each wipe
+ * only affects the configuration it is called on - never the entries of other configurations
+ * sharing the store:
+ *   1. explicitly, via {@see clearCache()};
+ *   2. on any change to the requested capabilities (the setRequested* methods); and
+ *   3. when this configuration first sees that the server reloaded its WURFL data (its stored
+ *      ltime no longer matches the server's). Other configurations each self-heal the same way
+ *      on their own next lookup, exactly as separate Go clients would.
+ *
+ * On a capability change the client clears the old configuration's namespace before switching to
+ * the new one, so the old entries are removed rather than orphaned. Orphaned namespaces can still
+ * accumulate across distinct configurations that are abandoned without a clear (for example a
+ * process that exits mid-request); their entries age out with their TTL.
+ */
 class WMClient
 {
 
@@ -63,6 +97,19 @@ class WMClient
      * @var array
      */
     private $requestedVirtualCapabilities = [];
+
+    /**
+     * Base URL of the WM server, used to scope cache keys per configuration.
+     * @var string
+     */
+    private $baseUrl = '';
+
+    /**
+     * Hash of the base URL + requested capabilities, prefixed into cache keys so that
+     * differently-configured clients sharing a cache do not read each other's entries.
+     * @var string
+     */
+    private $cacheScope = '';
 
     /**
      * @var DeviceCache
@@ -105,11 +152,13 @@ class WMClient
      * WMClient constructor.
      * @internal
      * @param HttpClientInterface $client
+     * @param string $baseUrl Base URL of the WM server, used only to scope cache keys per configuration
      * @throws \Exception
      */
-    public function __construct(HttpClientInterface $client)
+    public function __construct(HttpClientInterface $client, $baseUrl = '')
     {
         $this->client = $client;
+        $this->baseUrl = (string) $baseUrl;
         $this->clientCache = new ClientCache(new FileCache(), WMAdapterCacheInterface::NEVER_EXPIRES);
         $this->deviceCache = new DeviceCache(new NullCache(), null);
         $this->userAgentCache = new UserAgentCache(new NullCache(), $this->importantHeaders, null);
@@ -119,6 +168,7 @@ class WMClient
         $this->staticCapabilities = $data->staticCaps();
         $this->virtualCapabilities = $data->virtualCaps();
         $this->importantHeaders = $data->importantHeaders();
+        $this->refreshCacheScope();
     }
 
     /**
@@ -136,7 +186,8 @@ class WMClient
             throw new \InvalidArgumentException('Invalid scheme. Allowed values: https or http');
         }
         $httpClient = HttpClient\GuzzleClient::create($scheme, $host, $port, $path);
-        return new self($httpClient);
+        $baseUrl = $scheme . '://' . $host . ':' . $port . '/' . ltrim($path, '/');
+        return new self($httpClient, $baseUrl);
     }
 
     /**
@@ -146,6 +197,20 @@ class WMClient
     public function getApiVersion()
     {
         return '2.2.0';
+    }
+
+    /**
+     * Set the HTTP connection and transfer timeouts, in seconds, used on every request.
+     * A value <= 0 selects the default (10s connection, 60s transfer).
+     * Forwarded to the underlying HTTP client when it supports timeouts.
+     * @param int $connection connection timeout in seconds
+     * @param int $transfer transfer timeout in seconds
+     */
+    public function setHTTPTimeout($connection, $transfer)
+    {
+        if ($this->client instanceof HttpTimeoutInterface) {
+            $this->client->setHTTPTimeout($connection, $transfer);
+        }
     }
 
     /**
@@ -167,10 +232,15 @@ class WMClient
         $this->deviceCache = new DeviceCache($cache, $ttl);
         $this->userAgentCache = new UserAgentCache($cache, $this->importantHeaders, $ttl);
         $this->cacheEnabled = true;
+        // The caches were recreated on their base namespace: re-apply the current configuration scope.
+        $this->refreshCacheScope();
     }
 
     /**
-     * Wipes clean the client cache.
+     * Wipes clean the client cache (user-agent, device-id and enumeration caches) and resets the
+     * cache statistics. The caches are namespaced per configuration, so this clears only the current
+     * configuration's entries; other configurations sharing the store are untouched. See the
+     * class-level "Caching" notes.
      * @codeCoverageIgnore
      */
     public function clearCache()
@@ -188,13 +258,8 @@ class WMClient
      */
     public function setRequestedStaticCapabilities(array $staticCapabilitiesList)
     {
-        $capabilitiesList = [];
-        foreach ($staticCapabilitiesList as $capabilityName) {
-            if ($this->hasStaticCapability($capabilityName)) {
-                $capabilitiesList[] = $capabilityName;
-            }
-        }
-        $this->requestedStaticCapabilities = $capabilitiesList;
+        $this->requestedStaticCapabilities = $this->filterStaticCapabilities($staticCapabilitiesList);
+        $this->onRequestedCapabilitiesChanged();
     }
 
     /**
@@ -203,13 +268,8 @@ class WMClient
      */
     public function setRequestedVirtualCapabilities(array $virtualCapabilitiesList)
     {
-        $capabilitiesList = [];
-        foreach ($virtualCapabilitiesList as $capabilityName) {
-            if ($this->hasVirtualCapability($capabilityName)) {
-                $capabilitiesList[] = $capabilityName;
-            }
-        }
-        $this->requestedVirtualCapabilities = $capabilitiesList;
+        $this->requestedVirtualCapabilities = $this->filterVirtualCapabilities($virtualCapabilitiesList);
+        $this->onRequestedCapabilitiesChanged();
     }
 
     /**
@@ -218,8 +278,74 @@ class WMClient
      */
     public function setRequestedCapabilities(array $capabilitiesList)
     {
-        $this->setRequestedStaticCapabilities($capabilitiesList);
-        $this->setRequestedVirtualCapabilities($capabilitiesList);
+        $this->requestedStaticCapabilities = $this->filterStaticCapabilities($capabilitiesList);
+        $this->requestedVirtualCapabilities = $this->filterVirtualCapabilities($capabilitiesList);
+        $this->onRequestedCapabilitiesChanged();
+    }
+
+    /**
+     * Keep only the names this client handles as static capabilities.
+     * @param string[] $list
+     * @return string[]
+     */
+    private function filterStaticCapabilities(array $list)
+    {
+        $out = [];
+        foreach ($list as $name) {
+            if ($this->hasStaticCapability($name)) {
+                $out[] = $name;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Keep only the names this client handles as virtual capabilities.
+     * @param string[] $list
+     * @return string[]
+     */
+    private function filterVirtualCapabilities(array $list)
+    {
+        $out = [];
+        foreach ($list as $name) {
+            if ($this->hasVirtualCapability($name)) {
+                $out[] = $name;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Run after any change to the requested capabilities.
+     *
+     * clearCache() runs first, while the client is still on the OLD configuration's namespace, so
+     * that configuration's now-obsolete entries are removed instead of orphaned. refreshCacheScope()
+     * then switches the caches to the new configuration's namespace, which starts empty, so the next
+     * lookups miss and refetch with the new capability selection.
+     */
+    private function onRequestedCapabilitiesChanged()
+    {
+        $this->clearCache();
+        $this->refreshCacheScope();
+    }
+
+    /**
+     * Recompute the cache scope from the base URL and the current requested capabilities, and apply
+     * it as the namespace of every cache. Each configuration therefore reads, writes and clears its
+     * own namespace (including its own reload marker), so differently configured clients sharing a
+     * cache store never see each other's entries. The capability lists are sorted first, so the
+     * scope depends on the set of capabilities, not the order they were requested in.
+     */
+    private function refreshCacheScope()
+    {
+        $staticCaps = $this->requestedStaticCapabilities;
+        $virtualCaps = $this->requestedVirtualCapabilities;
+        sort($staticCaps);
+        sort($virtualCaps);
+        $this->cacheScope = md5($this->baseUrl . '|' . implode(',', $staticCaps) . '|' . implode(',', $virtualCaps));
+        $this->userAgentCache->setNamespaceScope($this->cacheScope);
+        $this->deviceCache->setNamespaceScope($this->cacheScope);
+        $this->clientCache->setNamespaceScope($this->cacheScope);
     }
 
     /**
@@ -281,7 +407,12 @@ class WMClient
         if ($this->cacheEnabled) {
             $this->userAgentCacheMisses++;
         }
-        $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
+        // Do not cache an errored lookup: the server returns errors as HTTP 200 with an error
+        // message and an empty ltime, so with no TTL a cached error would be served indefinitely
+        // (Go caches only when there is no error).
+        if ($deviceData->error() === '') {
+            $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
+        }
 
         return $deviceData;
     }
@@ -319,7 +450,12 @@ class WMClient
         if ($this->cacheEnabled) {
             $this->userAgentCacheMisses++;
         }
-        $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
+        // Do not cache an errored lookup: the server returns errors as HTTP 200 with an error
+        // message and an empty ltime, so with no TTL a cached error would be served indefinitely
+        // (Go caches only when there is no error).
+        if ($deviceData->error() === '') {
+            $this->userAgentCache->add($this->userAgentCache->makeKeyFromHeaders($headers), $deviceData);
+        }
 
         return $deviceData;
     }
@@ -333,6 +469,7 @@ class WMClient
     {
         $endpoint = "/v2/lookupdeviceid/json";
 
+        // The configuration scope is applied through the cache namespace, so the key is the plain id.
         $deviceData = $this->deviceCache->get($deviceId);
         if ($deviceData) {
             if ($this->cacheEnabled) {
@@ -355,7 +492,10 @@ class WMClient
         if ($this->cacheEnabled) {
             $this->deviceIdCacheMisses++;
         }
-        $this->deviceCache->add($deviceId, $deviceData);
+        // Do not cache an errored lookup (see lookupUserAgent).
+        if ($deviceData->error() === '') {
+            $this->deviceCache->add($deviceId, $deviceData);
+        }
 
         return $deviceData;
     }
@@ -494,12 +634,25 @@ class WMClient
      */
     private function makeHeaders(array $headers = [])
     {
-        $userAgent = 'php-wmclient-api ' . $this->client->getDefaultUserAgent();
+        // Leading client token, then Guzzle's default UA kept as postfix (backward compatible).
+        $userAgent = $this->getWmClientUserAgent() . ' ' . $this->client->getDefaultUserAgent();
                 if (isset($headers['User-Agent'])) {
                     $userAgent .= ' ' . $headers['User-Agent'];
                 }
                 $headers['User-Agent'] = $userAgent;
                 return $headers;
+    }
+
+    /**
+     * Builds the client identification token for the User-Agent header:
+     * <prefix> + "php-wmclient-api-" + version. Mirrors the Go client's getWmClientUserAgent;
+     * the prefix lets a wrapper client prepend its own token.
+     * @param string $prefix optional wrapper prefix
+     * @return string
+     */
+    private function getWmClientUserAgent($prefix = '')
+    {
+        return $prefix . 'php-wmclient-api-' . $this->getApiVersion();
     }
 
     /**
