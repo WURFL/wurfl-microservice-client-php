@@ -1,9 +1,5 @@
 # Changelog
 
-## [Unreleased]
-- Behaviour change: error responses are no longer cached. The server returns errors with HTTP 200 and an empty `ltime`, so with no TTL a transient error used to be cached and served indefinitely; an errored lookup is now re-fetched on the next call, matching the Go client
-- Fix: a base path passed to `create()` (for example a reverse-proxy path prefix) is now preserved in requests; previously PSR-7 `withPath()` replaced the whole path and dropped the prefix, so such deployments were unreachable
-
 ## [2.2.0] - 2026-12-22
 - Added `getCacheStats()` / `resetCacheStats()` and the `JsonStatsData` model to read cache hit/miss statistics for the user-agent and device-id caches
 - Requests now send a versioned `php-wmclient-api-<version>` token in the User-Agent header (was `php-wmclient-api` with no version); the Guzzle default UA is kept as postfix
@@ -11,6 +7,8 @@
 - Added `setHTTPTimeout($connection, $transfer)` (seconds; `<= 0` selects the default) and now applies default timeouts of 10s connect / 60s transfer; previously requests could block indefinitely. Behaviour change: a request to an unresponsive server now fails instead of hanging
 - Behaviour change: changing the requested capabilities (`setRequestedCapabilities` / `setRequestedStaticCapabilities` / `setRequestedVirtualCapabilities`) now clears the cache; previously a capability change left stale entries cached under the old selection
 - Cache behaviour: each client configuration now caches in its own namespace, derived from the requested capabilities and the server base URL, so clients sharing a cache store (for example a FileCache directory) no longer read each other's results. Cache keys are the plain lookup input (header values, or the device id) as before; the configuration is carried by the namespace. The server-reload marker (ltime) is tracked per configuration, so each configuration independently detects a WURFL data reload and refreshes its own cache; and `clearCache()` (and the implicit clear on a capability change) now affects only the current configuration, not every configuration in the store. Previously all configurations shared a single namespace, so different configurations could collide and a clear wiped them all
+- Behaviour change: error responses are no longer cached. The server returns errors with HTTP 200 and an empty `ltime`, so with no TTL a transient error used to be cached and served indefinitely; an errored lookup is now re-fetched on the next call, matching the Go client
+- Fix: a base path passed to `create()` (for example a reverse-proxy path prefix) is now preserved in requests; previously PSR-7 `withPath()` replaced the whole path and dropped the prefix, so such deployments were unreachable
 
 ## [2.1.0] - 2026-10-13
 - Supports Guzzle 7: `guzzlehttp/guzzle` constraint is now `^6.5.8 || ^7.0` (Composer 2.10+ blocks all Guzzle 6 releases due to security advisories)
